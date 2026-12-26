@@ -1,16 +1,25 @@
-# Ember
-
-Native local chat for Apple Silicon, built in [Blood](https://github.com/anomalyco/blood) with an Objective-C++ bridge to [llama.cpp](https://github.com/ggml-org/llama.cpp).
-
-[Download the beta](https://github.com/Harshit28j/Ember/releases) · [Model tests](docs/compatibility.csv) · [Build and test](ember/README.md)
+<p align="center">
+  <img src="docs/ember-icon.png" width="128" height="128" alt="Ember app icon">
+</p>
+<h1 align="center">Ember</h1>
+<p align="center">Chat with local GGUF models on Apple Silicon. Your conversations stay on your Mac.</p>
+<p align="center">
+  <a href="https://github.com/Harshit28j/Ember/releases"><strong>Download the beta</strong></a> ·
+  <a href="docs/compatibility.csv">Model tests</a> ·
+  <a href="ember/README.md">Build and test</a>
+</p>
 
 ![Ember running Qwen2.5 locally](docs/ember.png)
+
+Ember keeps the KV cache between turns so warm follow-ups process only the new message and its chat markers. The performance panel shows how many tokens were reused and how many were processed.
+
+Built in [Blood](https://github.com/anomalyco/blood) with an Objective-C++ bridge to [llama.cpp](https://github.com/ggml-org/llama.cpp).
 
 ## Start a chat
 
 1. Use an Apple Silicon Mac. The binaries target macOS 15 and newer. Testing so far was on one Mac running 27.2.1.
 2. Download the DMG and drag Ember into Applications, or unpack the ZIP. Use one copy at a time.
-3. Choose **Open GGUF or folder** and select a trusted text Chat or Instruct GGUF. No model is bundled. You can also try a Finder drop or Open With. Finder associations depend on your Mac.
+3. Choose **Open GGUF or folder** and select a trusted text Chat or Instruct GGUF. Choose the folder to see all its GGUF files in the sidebar. No model is bundled. You can also try a Finder drop or Open With. Finder associations depend on your Mac.
 4. Send a message. **Info** shows model details, process memory and Metal allocation. Metal allocation is not GPU utilization. The memory check is a rough warning, not a guarantee that a model will fit.
 
 **Beta signing** — This release is ad hoc signed, without Apple Developer ID or notarization. Gatekeeper may prevent opening it. Verify the checksums against the release and review the source or build it yourself if unsure. No Homebrew or external server is needed to run the packaged app.
