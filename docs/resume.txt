@@ -1,0 +1,2 @@
+restored=0 expected=20 prefilled=20 used=22 saved=1 answer=OK
+restored=22 expected=24 prefilled=24 used=49 saved=1 answer=kumquat

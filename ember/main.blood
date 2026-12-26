@@ -1,0 +1,485 @@
+namespace ember
+
+extern service Engine {
+    fn action(op: i32, index: i32, text: [u8]) = "ember_action"
+    fn num(key: i32) -> i64 = "ember_num"
+    fn read(key: i32, mut buf: [u8]) -> u64 = "ember_read"
+}
+
+fn fetch(key: i32) -> str needs { Engine } {
+    let buf = std.bytes.Bytes.zeroed(262144)
+    let n = Engine.read(key, mut buf.slice_mut(0, 262144))
+    std.text.from_utf8_lossy(buf.view_range(0,n))
+}
+
+pub enum Msg {
+    Pulse
+    Inspect
+    Theme
+    Idle
+    Browse
+    Query { text: str }
+    OpenChat { id: i32 }
+    Delete { id: i32 }
+    Revise { id: u64, retry: bool }
+    Block { code: str }
+    BreakLine
+    Benchmark
+    Mode { id: i32 }
+    Folder
+    Load { id: i32 }
+    Unload
+    Edit { value: str }
+    Send
+    Stop
+    New
+    Copy { id: u64 }
+    Tick
+    History
+}
+
+pub struct Turn { question: str, answer: str = "" }
+pub struct State {
+    inspector: bool = false
+    browser: bool = false
+    archives: Vec<str> = []
+    query: str = ""
+    info: str = ""
+    idle: bool = false
+    last: i64 = 0
+    theme: i32 = 0
+    light: bool = false
+    prefix: str = ""
+    remove: i32 = -1
+    models: Vec<str> = []
+    folder: str = ""
+    loaded: i64 = 0
+    input: str = ""
+    follow: bool = true
+    turns: Vec<Turn> = []
+    pending: bool = false
+    pct: i64 = 0
+    loading: bool = false
+    history: bool = true
+    notice: str = ""
+    prior: i64 = 0
+    prefill: i64 = 0
+    used: i64 = 0
+    capacity: i64 = 0
+    ttft: i64 = 0
+    rate: i64 = 0
+    mode: i32 = 0
+    muse: bool = false
+    prompt_us: i64 = 0
+    thinking_us: i64 = 0
+    cache: i64 = 0
+    stopped: bool = false
+}
+
+fn scan(mut s: State) needs { Engine } {
+    s.models = []
+    s.folder = fetch(-3)
+    for i in 0..Engine.num(2).to_u64() { s.models.push(fetch(i.to_i32())) }
+}
+
+fn refresh(mut s: State) needs { Engine } {
+    s.prompt_us = Engine.num(13)
+    s.thinking_us = Engine.num(14)
+    s.muse = Engine.num(15) != 0
+    s.cache = Engine.num(12)
+    s.loaded = Engine.num(1)
+    s.prior = Engine.num(3)
+    s.prefill = Engine.num(4)
+    s.used = Engine.num(5)
+    s.capacity = Engine.num(6)
+    s.ttft = Engine.num(7)
+    s.rate = Engine.num(8)
+    s.stopped = Engine.num(10) != 0
+}
+
+fn read_chat(mut s: State) needs { Engine } {
+    s.turns = []
+    for i in 0..Engine.num(11).to_u64() {
+        let k = -4 - i.to_i32() * 2
+        s.turns.push(Turn { question: fetch(k), answer: fetch(k - 1) })
+    }
+    refresh(mut s)
+    s.input = ""
+    s.prefix = ""
+    s.notice = ""
+    s.browser = false
+    s.history = true
+}
+fn list_chats(mut s: State) needs { Engine } {
+    Engine.action(11,0,"")
+    s.archives = []
+    s.remove = -1
+    for i in 0..Engine.num(18).to_u64() { s.archives.push(fetch(-2000000-i.to_i32())) }
+}
+fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Engine } {
+    if !(msg is .Pulse) { s.last = Engine.num(20) }
+    match move msg {
+        .Pulse => {
+            if s.pending || s.loading { return }
+            if Engine.num(17) != 0 {
+                Engine.action(15,0,"")
+                scan(mut s)
+                refresh(mut s)
+                s.notice = fetch(-2)
+                let id = Engine.num(16)
+                if id >= 0 && id+1 != s.loaded { cmds.send(Msg.Load(id.to_i32())) }
+            }
+            if s.inspector { s.info = fetch(-1000000) }
+            if s.theme == 2 { s.light = Engine.num(19) != 0 }
+            if s.idle && s.loaded > 0 && Engine.num(20)-s.last >= 900 { cmds.send(Msg.Unload) }
+        }
+        .Inspect => { s.inspector = !s.inspector; if !s.loading { s.info = fetch(-1000000) } }
+        .Theme => { s.theme = (s.theme + 1) % 3; s.light = s.theme == 1 || (s.theme == 2 && Engine.num(19) != 0) }
+        .Idle => s.idle = !s.idle
+        .BreakLine => { s.prefix.push(s.input); s.prefix.push("\n"); s.input = "" }
+        .Block(code) => { Engine.action(6,0,code); s.notice = "Code copied" }
+        .Browse => {
+            if s.loading || s.pending { return }
+            s.browser = !s.browser
+            if s.browser { s.query = ""; list_chats(mut s) }
+        }
+        .Query(text) => s.query = move text
+        .OpenChat(id) => {
+            if s.pending || s.loading { return }
+            Engine.action(12,id,"")
+            read_chat(mut s)
+        }
+        .Delete(id) => {
+            if s.pending || s.loading { return }
+            if s.remove == id { Engine.action(14,id,""); list_chats(mut s) }
+            else { s.remove = id }
+        }
+        .Revise { id, retry } => {
+            if s.pending || s.loading || id >= s.turns.len() { return }
+            let q = s.turns[id].question.clone()
+            Engine.action(13,id.to_i32(),"")
+            read_chat(mut s)
+            s.input = move q
+            if retry { cmds.send(Msg.Send) }
+        }
+        .Benchmark => {
+            if s.loading || s.pending || s.loaded == 0 { return }
+            Engine.action(10,0,"")
+            read_chat(mut s)
+            s.input = "Count from one to twenty in English, separated by commas."
+            cmds.send(Msg.Send)
+        }
+        .Mode(id) => { if !s.pending { s.mode = id } }
+        .Edit(value) => s.input = move value
+        .Copy(id) => {
+            if id < s.turns.len() {
+                Engine.action(6,0,s.turns[id].answer)
+                s.notice = "Copied"
+            }
+        }
+        .History => s.history = !s.history
+        .Stop => { if s.pending { Engine.action(5,0,"") } }
+        .Tick => {
+            let running = Engine.num(0) != 0
+            s.pct = Engine.num(21)
+            refresh(mut s)
+            if s.pending {
+                let last = s.turns.len() - 1
+                s.turns[last].answer = fetch(-1)
+            }
+            if running { cmds.after(std.time.millis(35), Msg.Tick) }
+            else {
+                s.notice = fetch(-2)
+                if s.pending && s.notice.len() > 0 && Engine.num(22) == 0 {
+                    let last = s.turns.len() - 1
+                    s.input = s.turns[last].question.clone()
+                    let _ = s.turns.pop() ?? return
+                }
+                s.pending = false
+                s.loading = false
+            }
+        }
+        .Send => {
+            if s.pending || s.loading || s.loaded == 0 || s.browser { return }
+            if s.prefix.len() > 0 {
+                s.prefix.push(s.input)
+                s.input = s.prefix.clone()
+                s.prefix = ""
+            }
+            if s.input.trim().len() == 0 { return }
+            s.follow = true
+            s.pending = true
+            s.history = true
+            s.notice = ""
+            s.ttft = 0
+            s.rate = 0
+            s.prefill = 0
+            s.prompt_us = 0
+            s.thinking_us = 0
+            Engine.action(7,s.mode,s.input)
+            s.turns.push(Turn { question: s.input.clone() })
+            s.input = ""
+            cmds.after(std.time.millis(30), Msg.Tick)
+        }
+        .Load(id) => {
+            if s.pending || s.loading { return }
+            s.pct = 0
+            s.loading = true
+            s.notice = ""
+            Engine.action(2,id,"")
+            cmds.after(std.time.millis(40), Msg.Tick)
+        }
+        .Folder => {
+            if s.pending || s.loading { return }
+            Engine.action(1,0,"")
+            scan(mut s)
+            refresh(mut s)
+            s.notice = fetch(-2)
+            let selected = Engine.num(16)
+            if selected >= 0 && selected + 1 != s.loaded { cmds.send(Msg.Load(selected.to_i32())) }
+        }
+        .Unload => {
+            if s.pending || s.loading { return }
+            Engine.action(3,0,"")
+            refresh(mut s)
+            s.notice = ""
+        }
+        .New => {
+            if s.pending || s.loading { return }
+            Engine.action(10,0,"")
+            s.browser = false
+            s.prefix = ""
+            s.turns = []
+            s.input = ""
+            s.history = true
+            s.notice = ""
+            refresh(mut s)
+        }
+    }
+}
+
+fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb,1.0) }
+fn text_style(mut v: ui.View<Msg>, rgb: u32, size: f32) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ink(rgb)), font: ui.Font.sized(size,0) })
+}
+fn panel(mut v: ui.View<Msg>, rgb: u32, radius: f32) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(ink(rgb)), radius: radius })
+}
+fn metric(mut v: ui.View<Msg>, lightTheme: bool, key: str, name: str, value: str) {
+    let muted = text_style(mut v,if lightTheme { 0x55505A } else { 0xA0A6B2 },13.0)
+    let light = v.style(ui.Style { color: .Some(ink(if lightTheme { 0x201E24 } else { 0xF4F5F7 })), font: ui.Font { size_pt: 13.0, tabular_digits: true }, animate: true, transition: .Curve(ui.motion.Spring { duration: 0.18, bounce: 0.0 }), opacity: if value == "—" { 0.55 } else { 1.0 } })
+    v.row(key,ui.Box { h: .Fixed(17.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.text("name",name,muted)
+        v.text("value",value,light)
+    }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let bg = panel(mut v,if s.light { 0xFAF9FC } else { 0x18171D },0.0)
+    let side = panel(mut v,if s.light { 0xEDEBF1 } else { 0x111015 },0.0)
+    let card = panel(mut v,if s.light { 0xE4E1EA } else { 0x25232C },14.0)
+    let title = text_style(mut v,if s.light { 0x201E24 } else { 0xF8F7F4 },24.0)
+    let body = text_style(mut v,if s.light { 0x201E24 } else { 0xECEEF3 },16.0)
+    let muted = text_style(mut v,if s.light { 0x55505A } else { 0xA2A9B6 },13.0)
+    let accent = text_style(mut v,if s.light { 0xA63C16 } else { 0xFF966C },13.0)
+    let green = text_style(mut v,if s.light { 0x126344 } else { 0x88D9AF },13.0)
+    let control = ui.Style { bg: .Some(ink(if s.light { 0xD6D3DE } else { 0x302D37 })), hover_bg: .Some(ink(if s.light { 0xCAC5D6 } else { 0x343943 })), color: .Some(ink(if s.light { 0x241E30 } else { 0xE0E3EB })), radius: 9.0, font: ui.Font.sized(13.0,0) }.with_pad_xy(12.0,8.0)
+    let button = v.style(control)
+    let primary = v.style(control.with_bg(ink(0xFF996E)).with_hover_bg(ink(0xFFBE9A)).with_color(ink(0x26170F)))
+    let field = v.style(ui.Style { bg: .Some(ink(if s.light { 0xE4E1EA } else { 0x25232C })), color: .Some(ink(if s.light { 0x201E24 } else { 0xFFFFFF })), caret_ink: .Some(ink(0xFF996E)), radius: 10.0 }.with_pad_xy(10.0,8.0))
+    let active = s.pending || s.loading
+    let ease = ui.motion.Spring { duration: 0.22, bounce: 0.0 }
+    let arrival = v.style(ui.Style { animate: true, fade_enter: true, enter_dy: 7.0, transition: .Curve(ease) })
+    let quiet = v.style(ui.Style { opacity: 0.45, ..control })
+    let target = if s.capacity > 0 { 224.0 * s.used.to_f32() / s.capacity.to_f32() } else { 0.0 }
+    let progress = v.spring("contextWidth",target,ui.motion.Token { enter: ease, exit: ease })
+    v.key(.Char(110),ui.Mods { cmd: true },Msg.New)
+    v.key(.Char(111),ui.Mods { cmd: true },Msg.Folder)
+    v.key(.Char(102),ui.Mods { cmd: true },Msg.Browse)
+    v.key(.Enter,ui.Mods { shift: true },Msg.BreakLine)
+    v.key(.Enter,ui.Mods {},Msg.Send)
+    v.key(.Enter,ui.Mods { cmd: true },Msg.Send)
+    v.key(.Escape,ui.Mods {},Msg.Stop)
+    v.row("root",ui.Box { h: .Fill, style: bg }) { mut v =>
+        v.col("sidebar",ui.Box { w: .Fixed(292.0), h: .Fill, gap: 12.0, style: side }.with_pad_all(20.0)) { mut v =>
+            v.rect("inset",ui.Box { h: .Fixed(8.0) })
+            v.row("brand",ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("logo","Ember",title)
+                v.button_styled("new","+  New chat",if active { quiet } else { primary },Msg.New)
+            }
+            v.row("tools",ui.Box { gap: 6.0 }) { mut v =>
+                v.button_styled("archive",if s.browser { "Back" } else { "Chats" },button,Msg.Browse)
+                v.button_styled("inspect","Info",button,Msg.Inspect)
+                v.button_styled("theme",if s.theme == 0 { "Dark" } else if s.theme == 1 { "Light" } else { "System" },button,Msg.Theme)
+            }
+            v.button_box("folder","Open GGUF or folder…",.Fill,.Fixed(36.0),if active { quiet } else { button },Msg.Folder)
+            v.scroll("files",ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+                if s.models.len() == 0 { v.text("empty","No GGUF files in this folder",muted) }
+                for i in 0..s.models.len() {
+                    v.col_ix(i,ui.Box { gap: 8.0, style: card }.with_pad_all(12.0)) { mut v =>
+                        v.text_box("model",s.models[i],.Fill,.Hug,muted)
+                        let modelButton = if active { quiet } else { button }
+                        if s.loaded == i.to_i64()+1 { v.button_styled("unload","Unload",modelButton,Msg.Unload) }
+                        else { v.button_styled("load","Load model",modelButton,Msg.Load(i.to_i32())) }
+                    }
+                }
+            }
+            v.col("stats",ui.Box { style: card, gap: 9.0 }.with_pad_all(14.0)) { mut v =>
+            v.row("cache",ui.Box { justify: .SpaceBetween }) { mut v =>
+                v.text("label","Performance",body)
+                if s.cache == 2 && !active { v.text("restored","Restored",green) }
+                else if s.prefill > 0 {
+                    if s.prior > 0 { v.text("warm","Warm",green) }
+                    else { v.text("cold","Cold",accent) }
+                }
+            }
+            metric(mut v,s.light,"prompttime","Input processing",if s.prompt_us > 0 { "${s.prompt_us / 1000} ms" } else { "—" })
+            metric(mut v,s.light,"thinktime","Thinking",if s.muse && s.prompt_us > 0 { "${s.thinking_us / 1000} ms" } else { "—" })
+            metric(mut v,s.light,"first","First visible token",if s.ttft > 0 { "${s.ttft / 1000} ms" } else { "—" })
+            metric(mut v,s.light,"speed","Tokens per second",if s.rate > 0 { "${s.rate / 10}.${s.rate % 10}" } else { "—" })
+            metric(mut v,s.light,"reuse","Cached tokens",if s.cache == 2 && !active { "${s.used}" } else if s.prefill > 0 { "${s.prior}" } else { "—" })
+            metric(mut v,s.light,"prompt","New input tokens",if s.prefill > 0 { "${s.prefill}" } else { "—" })
+            if s.prefill > 0 {
+                let ratio = (s.prior * 1000) / (s.prior + s.prefill)
+                metric(mut v,s.light,"ratio","Cache reuse","${ratio / 10}.${ratio % 10}%")
+            } else { metric(mut v,s.light,"ratio","Cache reuse","—") }
+            metric(mut v,s.light,"used","Context",if s.capacity > 0 { "${s.used} / ${s.capacity}" } else { "—" })
+            let track = panel(mut v,0x403B48,3.0)
+            let fill = panel(mut v,0xFF996E,3.0)
+            v.row("track",ui.Box { h: .Fixed(6.0), style: track }) { mut v =>
+                if progress > 0.01 {
+                    v.rect("progress",ui.Box { w: .Fixed(progress), h: .Fixed(6.0), style: fill })
+                }
+            }
+            v.row("storage",ui.Box { h: .Fixed(17.0), align: .Center }) { mut v =>
+                if s.pending { v.text("disk","Generating locally…",muted) }
+                else if s.loading { v.text("disk","Loading model…",muted) }
+                else if s.cache == 1 { v.text("disk","Saved on this Mac",green) }
+                else if s.cache == 2 { v.text("disk","Restored from this Mac",green) }
+                else if s.cache == -1 { v.text("disk","Cache save failed",accent) }
+                else { v.text("disk","Automatic KV cache",muted) }
+            }
+            }
+        }
+        v.col("chat",ui.Box { h: .Fill, gap: 20.0 }.with_pad_xy(32.0,24.0)) { mut v =>
+            v.row("heading",ui.Box { h: .Fixed(34.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+                if s.loading { v.text("status","Loading model  ·  ${s.pct}%",accent) }
+                else if s.pending { v.text("status","Generating locally…",accent) }
+                else if s.loaded > 0 { v.text("status",if s.cache == 2 { "●  Ready   /   Cache restored" } else { "●  Ready   /   On this Mac" },green) }
+                else { v.text("status","No model loaded",muted) }
+                if s.turns.len() > 1 {
+                    v.button_styled("history",if s.history { "Latest turn" } else { "Full conversation" },button,Msg.History)
+                }
+            }
+            if s.inspector {
+                v.col("info",ui.Box { style: card, gap: 10.0 }.with_pad_all(12.0)) { mut v =>
+                    v.text_box("machine",s.info,.Fill,.Hug,muted)
+                    v.row("opts",ui.Box { gap: 8.0 }) { mut v =>
+                        v.button_styled("idle",if s.idle { "Idle unload: 15 min" } else { "Idle unload: off" },button,Msg.Idle)
+                        if s.loaded > 0 && !active { v.button_styled("bench","Benchmark in new chat",button,Msg.Benchmark) }
+                    }
+                }
+            }
+            if s.browser {
+                v.field("search","Search saved conversations",s.query,ui.FieldSpec { style: field }) { move value => Msg.Query(move value) }
+                v.scroll("archive-list",ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+                    if s.archives.len() == 0 { v.text("empty","New chat saves your previous conversation here.",muted) }
+                    for i in 0..s.archives.len() {
+                        if std.text.lower(s.archives[i]).contains(std.text.lower(s.query)) {
+                            v.row_ix(i,ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                                v.text_box("preview",s.archives[i],.Fill,.Fixed(44.0),muted)
+                                v.button_styled("open","Open",button,Msg.OpenChat(i.to_i32()))
+                                v.button_styled("delete",if s.remove == i.to_i32() { "Confirm" } else { "Delete" },button,Msg.Delete(i.to_i32()))
+                            }
+                        }
+                    }
+                }
+            } else if s.turns.len() == 0 {
+                v.col("welcome",ui.Box { style: arrival, h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
+                    let hero = text_style(mut v,if s.light { 0x201E24 } else { 0xFFF3EB },30.0)
+                    let mark = text_style(mut v,0xFF996E,44.0)
+                    v.text("mark","✦",mark)
+                    v.text("headline",if s.loaded > 0 { "What’s on your mind?" } else { "Meet Ember" },hero)
+                    v.text("sub",if s.loaded > 0 { "Your conversation stays on this Mac." } else { "Load a local model to start a private conversation." },muted)
+                }
+            } else {
+                v.scroll(if s.history { "all" } else { "latest${s.turns.len()}" },ui.Box { h: .Fill, gap: 24.0 }) { mut v =>
+                    for i in 0..s.turns.len() {
+                        if s.history || i+1 == s.turns.len() {
+                            v.col_ix(i,ui.Box { style: arrival, gap: 14.0 }) { mut v =>
+                                v.col("question",ui.Box { style: card }.with_pad_all(16.0)) { mut v =>
+                                    v.text_box("q",s.turns[i].question,.Fill,.Hug,body)
+                                }
+                                v.row("by",ui.Box { h: .Fixed(34.0), justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    v.text("author","✦  Ember",accent)
+                                    if !active {
+                                        v.button_styled("edit","Edit",button,Msg.Revise { id: i, retry: false })
+                                        if s.loaded > 0 { v.button_styled("retry","Regenerate",button,Msg.Revise { id: i, retry: true }) }
+                                    }
+                                    if s.turns[i].answer.len() > 0 { v.button_styled("copy","Copy",button,Msg.Copy(i)) }
+                                }
+                                if s.turns[i].answer.len() > 0 { rich(mut v,s.turns[i].answer,body,muted,accent,card,button) }
+                                else { v.text("wait",if s.pending { "Generating…" } else { "No output" },muted) }
+                            }
+                        }
+                    }
+                }
+            }
+            if s.notice.len() > 0 { v.text_box("notice",s.notice,.Fill,.Hug,accent) }
+            else if s.stopped && !active { v.text("stopped","Generation stopped",muted) }
+            if !s.browser {
+            if s.muse && !s.loading {
+                v.row("modes",ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    v.button_styled("instant","Instant",if s.mode == 0 { primary } else { button },Msg.Mode(0))
+                    v.button_styled("balanced","Balanced",if s.mode == 1 { primary } else { button },Msg.Mode(1))
+                    v.button_styled("deep","Deep",if s.mode == 2 { primary } else { button },Msg.Mode(2))
+                    v.text("auto","KV cache · Auto",muted)
+                }
+            }
+            if s.prefix.len() > 0 { v.text_box("lines",s.prefix,.Fill,.Hug,body) }
+            v.row("composer",ui.Box { style: card, align: .Center, gap: 8.0 }.with_pad_all(10.0)) { mut v =>
+                v.field("input","Message Ember",s.input,ui.FieldSpec { style: field, h: .Fixed(40.0), font: .Some(ui.Font.sized(16.0,0)) }) { move value => Msg.Edit(move value) }
+                if s.pending { v.button_box("stop","Stop",.Fixed(84.0),.Fixed(36.0),primary,Msg.Stop) }
+                else if s.loaded > 0 && !s.loading { v.button_box("send","Send  ↑",.Fixed(84.0),.Fixed(36.0),primary,Msg.Send) }
+            }
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { Engine, ui.WindowHost } {
+        Engine.action(0,0,"")
+        defer Engine.action(9,0,"")
+        let s = State {}
+        scan(mut s)
+        read_chat(mut s)
+        let runner = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer runner.close()
+        let lastBottom: f32 = 0.0
+        while runner.next(mut s, |_, mut shell| {
+            shell.window(ui.app.MAIN,"Ember",1100.0,780.0)
+            shell.every("desktop",std.time.millis(500),Msg.Pulse)
+        }, |_, state, mut v| draw(state,mut v), |mut state, move msg, mut cmds| update(mut state, move msg, mut cmds)) {
+            if s.history && !s.browser && s.turns.len() > 0 {
+                if runner.find_slot(ui.app.MAIN) is .Some(ix) {
+                    if runner.take_slot(ix) is .Some(win) {
+                        let id = ui.key("root").child("chat").child("all")
+                        if win.session.scene.scroll_range_for(id.bits) is .Some(range) {
+                            let pos = win.session.scene.scroll_of(id)
+                            if pos + 24.0 >= range.most { s.follow = true }
+                            else if lastBottom == range.most && pos + 24.0 < lastBottom { s.follow = false }
+                            if s.follow && range.most > pos {
+                                let _ = win.session.scene.eph.scroll_by(id,range.most,range.most,win.session.scene.draft.now_ns)
+                                win.session.scene.invalidate()
+                            }
+                            lastBottom = range.most
+                        }
+                        runner.restore_slot(ix,move win)
+                    }
+                }
+            }
+        }
+        0
+    }
+}

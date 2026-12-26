@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="tile" x2="0" y2="1"><stop stop-color="#342835"/><stop offset="1" stop-color="#100f19"/></linearGradient>
+<linearGradient id="fire" x1=".15" y1=".94" x2=".73" y2=".06"><stop stop-color="#fc3758"/><stop offset=".55" stop-color="#ff763b"/><stop offset="1" stop-color="#ffd28a"/></linearGradient>
+<linearGradient id="heart" x2=".4" y2="1"><stop stop-color="#fff7d3"/><stop offset="1" stop-color="#ffae59"/></linearGradient>
+</defs>
+<rect x="102" y="102" width="820" height="820" rx="190" fill="url(#tile)" stroke="#574150" stroke-width="5"/>
+<path fill="url(#fire)" d="M493 206C535 375 235 405 282 620Q296 680 337 714L303 813L432 774C645 838 838 622 691 398Q688 472 633 492C670 357 591 256 493 206Z"/>
+<path fill="url(#heart)" d="M530 459C527 548 388 568 401 674C414 783 591 803 633 677C648 626 621 540 530 459Z"/>
+</svg>

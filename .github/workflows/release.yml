@@ -1,0 +1,47 @@
+name: macOS beta
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Blood
+        run: |
+          test "$(uname -m)" = arm64
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/f3fc22cb0beab5bef698feaf274a7d472deb61af/tools/install/install.sh -o "$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version 0.0.23 --root "$PWD/.blood"
+      - name: Package and check
+        run: |
+          (cd ember && ../.blood/bin/blood pkg fetch)
+          sh bundle.sh
+          (cd ember && ../.blood/bin/blood check && ../.blood/bin/blood lint && ../.blood/bin/blood test --engine vm)
+          shasum -a 256 -c SHA256SUMS.txt
+          hdiutil verify Ember-arm64.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ember-installers
+          path: |
+            Ember-arm64.dmg
+            Ember-arm64.zip
+            SHA256SUMS.txt
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Ember-installers
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --generate-notes Ember-arm64.dmg Ember-arm64.zip SHA256SUMS.txt

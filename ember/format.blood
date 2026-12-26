@@ -1,0 +1,56 @@
+namespace ember
+
+fn code_color(line: str, normal: ui.StyleId, keyword: ui.StyleId, comment: ui.StyleId) -> ui.StyleId {
+    let t = line.trim()
+    if t.starts_with("//") || t.starts_with("#") { return comment }
+    for word in ["def ", "fn ", "import ", "class ", "let ", "const ", "return ", "if ", "for ", "function ", "var ", "pub "] {
+        if t.starts_with(word) { return keyword }
+    }
+    normal
+}
+
+fn rich(mut v: ui.View<Msg>, answer: str, body: ui.StyleId, muted: ui.StyleId, accent: ui.StyleId, card: ui.StyleId, button: ui.StyleId) {
+    let pieces = answer.split("```")
+    for j in 0..pieces.len() {
+        if j % 2 == 1 {
+            let lines = pieces[j].split("\n")
+            let code = ""
+            for k in 1..lines.len() {
+                if k > 1 { code.push("\n") }
+                code.push(lines[k])
+            }
+            v.col("code$j",ui.Box { style: card, gap: 4.0 }.with_pad_all(12.0)) { mut v =>
+                v.row("bar",ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("lang",if lines.len() > 0 { lines[0].clone() } else { "Code" },muted)
+                    v.button_styled("copy","Copy code",button,Msg.Block(code.clone()))
+                }
+                for k in 1..lines.len() {
+                    v.text_box("line$k",lines[k],.Fill,.Hug,code_color(lines[k],body,accent,muted))
+                }
+            }
+        } else {
+            let lines = pieces[j].split("\n")
+            v.col("prose$j",ui.Box { gap: 5.0 }) { mut v =>
+                for k in 0..lines.len() {
+                    let line = lines[k].replace("**","").replace("`","")
+                    if line.starts_with("#") { v.text_box("h$k",line.trim_matches("#").trim(),.Fill,.Hug,accent) }
+                    else if line.starts_with("- ") { v.text_box("li$k","• ${line.strip_prefix("- ") ?? ""}",.Fill,.Hug,body) }
+                    else if line.starts_with("> ") { v.text_box("quote$k",line,.Fill,.Hug,muted) }
+                    else { v.text_box("p$k",line,.Fill,.Hug,body) }
+                }
+            }
+        }
+    }
+}
+
+test "chat defaults" {
+    let s = State {}
+    assert s.history && s.follow && !s.pending && !s.idle
+    assert s.mode == 0 && s.loaded == 0
+}
+
+test "fenced block preserves indentation" {
+    let parts = "Intro\n```python\n    print(1)\n```".split("```")
+    assert parts.len() == 3
+    assert parts[1].split("\n")[1] == "    print(1)"
+}

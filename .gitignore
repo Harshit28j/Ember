@@ -1,0 +1,8 @@
+.blood/
+/Ember.app/
+/Ember-arm64.zip
+/.runtime/
+/Ember-arm64.dmg
+/SHA256SUMS.txt
+
+/.agents/
