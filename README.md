@@ -34,7 +34,15 @@ Built in [Blood](https://github.com/anomalyco/blood) with an Objective-C++ bridg
 
 Tests checked generation, token counts and chat restoration on the listed files. They do not certify response quality. Start with a small [Qwen GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) or [SmolLM2 GGUF](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF). Models have separate licenses. With split files, keep all parts together and open shard 00001.
 
-Ember supports a subset of decoder-only text GGUFs with recognized templates. Custom templates may format incorrectly. No MLX, safetensors, adapter-only files, embedding models, image generation or vision input. Muse offers Instant, Balanced and Deep routing without an injected system prompt. Qwen2 uses its own sampling preset. Other recognized models use greedy decoding.
+Ember supports a subset of decoder-only text GGUFs with recognized templates. Custom templates may format incorrectly. No MLX, safetensors, adapter-only files, embedding models, image generation or general vision support. Muse offers Instant, Balanced and Deep routing without an injected system prompt. Qwen2 uses its own sampling preset. Other recognized models use greedy decoding.
+
+## Images with Muse (local build)
+
+Place the [AtomicChat F16 projector](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF/blob/main/mmproj-Muse-Glimmer-1.5-30B-Uncensored-F16.gguf) beside the original Muse-Glimmer-1.5-30B-Uncensored-IQ3_S.gguf. Load the main file. Use the photo button, drop an image file, or paste a screenshot with ⌘V. Attach one picture per message. Sending a picture alone asks “Describe this image.”
+
+Ember scales pictures to at most 1536 pixels on the long edge. It loads the vision encoder for the image turn and releases it after processing. Image positions include the boundary markers. Follow-ups use the same KV cache. Local snapshots can retain image information. Ember does not archive the original picture. If the cache is lost, reattach the image for visual questions.
+
+To run the two-picture regression test from the repository root after building, use `sh ember/native/test.sh vision /path/to/Muse-Glimmer-1.5-30B-Uncensored-IQ3_S.gguf`.
 
 ## Conversation controls
 

@@ -1,9 +1,9 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-[ -f .runtime/build/bin/libllama.dylib ] || sh runtime.sh
+[ -f .runtime/build/bin/libmtmd.dylib ] || sh runtime.sh
 sh ember/native/build.sh
-(cd ember && ../.blood/bin/blood build)
+(cd ember && ../.blood/bin/blood build --release --opt z --lto full)
 stage=$(mktemp -d)
 app="$stage/Ember.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -40,3 +40,7 @@ if [ -d Ember.app ]; then mv Ember.app "$stage/previous.app"; fi
 ditto "$app" Ember.app
 touch Ember.app
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$PWD/Ember.app"
+if xattr -p com.apple.FinderInfo Ember.app >/dev/null 2>&1; then
+    xattr -d com.apple.FinderInfo Ember.app
+fi
+codesign --verify --deep --strict Ember.app

@@ -174,7 +174,9 @@ static void decode(llama_token *t,int n){
     if(llama_decode(ctx,llama_batch_get_one(t,n)))throw runtime_error("Decode failed. Start a new chat.");
     llama_synchronize(ctx);
 }
-static void generate(string user,int mode=0){
+#include "vision.inc"
+static void generate(string user,int mode=0,NSData *image=nil){
+    imagePositions=0;
     if(!ctx)throw runtime_error("Load a model first.");
     auto begin=llama_time_us();
     int prior=used();
@@ -188,6 +190,10 @@ static void generate(string user,int mode=0){
     }
     if(!prior){
         // Rebuild from the most recent whole turns that still fit.
+        if(!image && any_of(history.begin(),history.end(),[](const auto &turn){return turn.first.rfind("📷 ",0)==0;})){
+            lock_guard<mutex> l(guard);
+            errorText="Context refreshed from text. Reattach the picture for visual questions.";
+        }
         vector<Tokens> tail;
         size_t budget=limit-next.size()-min<size_t>(512,(limit-next.size())/2);
         for(auto it=history.rbegin();it!=history.rend();++it){
@@ -209,6 +215,13 @@ static void generate(string user,int mode=0){
     llama_perf_context_reset(ctx);
     {lock_guard<mutex> l(guard); data_[PromptUs]=data_[ThinkingUs]=0;data_[Prior]=prior; data_[Prefill]=data_[TTFT]=data_[Rate]=data_[Generated]=data_[Stopped]=0;}
     auto preStart=llama_time_us();
+    if(image){
+        auto head=encode("<|start|>user<|message|>",prior==0 && prompt.size()==next.size());
+        size_t offset=prompt.size()-next.size()+head.size();
+        Tokens prefix(prompt.begin(),prompt.begin()+offset);
+        prompt.erase(prompt.begin(),prompt.begin()+offset);
+        imagePositions=evaluateImage(image,prefix,prompt);
+    }
     for(size_t i=0;i<prompt.size();){
         int count=min<size_t>(512,prompt.size()-i);
         decode(prompt.data()+i,count);i+=count;
@@ -272,9 +285,12 @@ static void generate(string user,int mode=0){
          data_[Stopped]=stop;}
         if(done)break;
     }
-    history.emplace_back(user,answer);if(saveChat())saveKV();else discardCache();
+    history.emplace_back(image?"📷 "+user:user,answer);if(saveChat())saveKV();else discardCache();
 }
 extern "C" int64_t ember_num(int32_t k){
+    if(k==23)return attachment!=nil;
+    if(k==24)return imagePositions;
+    if(k==25){bool changed=pasteChanged;pasteChanged=false;return changed;}
     if(k==21)return progressPct;
     if(k==17){attachDrop();return queuedURL!=nil;}
     if(k==18)return titles.size();
@@ -302,6 +318,7 @@ static void scan(NSURL *dir){
     NSFileManager *fm=NSFileManager.defaultManager;
     NSArray *items=[fm contentsOfDirectoryAtPath:dir.path error:nil];
     for(NSString *name in [items sortedArrayUsingSelector:@selector(localizedStandardCompare:)]){
+        if([name.lowercaseString containsString:@"mmproj"])continue;
         if(![name.pathExtension.lowercaseString isEqual:@"gguf"])continue;
         NSString *path=[dir.path stringByAppendingPathComponent:name];
         NSDictionary *attr=[fm attributesOfItemAtPath:path error:nil];
@@ -326,12 +343,22 @@ extern "C" void ember_action(int32_t op,int32_t index,const uint8_t *bytes,size_
             NSImage *image=[[NSImage alloc] initWithContentsOfURL:icon];
             if(image)NSApplication.sharedApplication.applicationIconImage=image;
         }
-        registerDrop();restoreChat();
+        registerDrop();registerPaste();restoreChat();
         llama_backend_init();
         NSString *path=text.empty()?[NSUserDefaults.standardUserDefaults stringForKey:@"ModelsFolder"]:@(text.c_str());
         if(!path)path=[NSHomeDirectory() stringByAppendingPathComponent:@"Downloads"];
         scan([NSURL fileURLWithPath:path]);return;
     }
+    if(op==16){
+        if(!projector()){errorText="Place the matching Muse mmproj beside your GGUF.";return;}
+        auto panel=NSOpenPanel.openPanel;
+        panel.allowedFileTypes=@[@"png",@"jpg",@"jpeg",@"heic",@"webp",@"tiff"];
+        panel.prompt=@"Attach";
+        if([panel runModal]==NSModalResponseOK)attachURL(panel.URL);
+        return;
+    }
+    if(op==17){attachment=nil;return;}
+    if(op==2 || op==3 || op==4 || op==10 || op==12 || op==13){attachment=nil;imagePositions=0;}
     if(op==10){archiveCurrent();history.clear();resetSession();return;}
     if(op==11){listChats();return;}
     if(op==12){switchChat(index);return;}
@@ -352,12 +379,15 @@ extern "C" void ember_action(int32_t op,int32_t index,const uint8_t *bytes,size_
             NSURL *url=op==15?queuedURL:panel.URL;queuedURL=nil;
             if(!url)return;
             bool single=!url.hasDirectoryPath;
+            if(single && op==15 && ![url.path.pathExtension.lowercaseString isEqual:@"gguf"]){
+                attachURL(url);return;
+            }
             if(single)try{checkFile(url.path);}catch(const exception &e){errorText=e.what();return;}
             NSURL *dir=single?url.URLByDeletingLastPathComponent:url;
-            if(folder!=dir.path.UTF8String || !single){unload();scan(dir);}
+            if(folder!=dir.path.UTF8String || !single){attachment=nil;imagePositions=0;unload();scan(dir);}
             if(single){
                 auto it=find(files.begin(),files.end(),string(url.path.UTF8String));
-                if(it==files.end()){unload();scan(dir);it=find(files.begin(),files.end(),string(url.path.UTF8String));}
+                if(it==files.end()){attachment=nil;imagePositions=0;unload();scan(dir);it=find(files.begin(),files.end(),string(url.path.UTF8String));}
                 if(it!=files.end())selected=it-files.begin();
                 else errorText="Select a regular GGUF file.";
             }else if(files.empty())errorText="No GGUF files here. Choose a folder containing chat GGUFs.";
@@ -368,9 +398,10 @@ extern "C" void ember_action(int32_t op,int32_t index,const uint8_t *bytes,size_
     if(op==4){discardCache();history.clear();data_[PromptUs]=data_[ThinkingUs]=0;saveChat();reply.clear();if(ctx)llama_memory_clear(llama_get_memory(ctx),true);
         for(int i=Prior;i<=Stopped;i++)if(i!=Capacity)data_[i]=0;return;}
     progressPct=0;cancelJob=false;busy=true;reply.clear();
+    NSData *image=attachment;attachment=nil;
     worker=thread([=]{
         @autoreleasepool {
-            try{if(op==2)loadModel(index);else generate(text,index);}
+            try{if(op==2)loadModel(index);else generate(text,index,image);}
             catch(const exception &e){
                 if(op!=2 && ctx)llama_memory_clear(llama_get_memory(ctx),true);
                 lock_guard<mutex> l(guard);errorText=e.what();if(op!=2)data_[Used]=0;

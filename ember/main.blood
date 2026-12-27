@@ -14,6 +14,7 @@ fn fetch(key: i32) -> str needs { Engine } {
 
 pub enum Msg {
     Pulse
+    Attach
     Inspect
     Theme
     Idle
@@ -69,6 +70,8 @@ pub struct State {
     ttft: i64 = 0
     rate: i64 = 0
     mode: i32 = 0
+    attached: bool = false
+    image_positions: i64 = 0
     muse: bool = false
     prompt_us: i64 = 0
     thinking_us: i64 = 0
@@ -85,6 +88,8 @@ fn scan(mut s: State) needs { Engine } {
 fn refresh(mut s: State) needs { Engine } {
     s.prompt_us = Engine.num(13)
     s.thinking_us = Engine.num(14)
+    s.attached = Engine.num(23) != 0
+    s.image_positions = Engine.num(24)
     s.muse = Engine.num(15) != 0
     s.cache = Engine.num(12)
     s.loaded = Engine.num(1)
@@ -119,8 +124,15 @@ fn list_chats(mut s: State) needs { Engine } {
 fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Engine } {
     if !(msg is .Pulse) { s.last = Engine.num(20) }
     match move msg {
+        .Attach => {
+            if s.pending || s.loading || !s.muse { return }
+            Engine.action(if s.attached { 17 } else { 16 },0,"")
+            refresh(mut s)
+            s.notice = fetch(-2)
+        }
         .Pulse => {
             if s.pending || s.loading { return }
+            if Engine.num(25) != 0 { refresh(mut s); s.notice = fetch(-2) }
             if Engine.num(17) != 0 {
                 Engine.action(15,0,"")
                 scan(mut s)
@@ -156,6 +168,10 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Engine } 
         }
         .Revise { id, retry } => {
             if s.pending || s.loading || id >= s.turns.len() { return }
+            if s.turns[id].question.starts_with("📷 ") {
+                s.notice = "Reattach the original picture to ask again."
+                return
+            }
             let q = s.turns[id].question.clone()
             Engine.action(13,id.to_i32(),"")
             read_chat(mut s)
@@ -192,7 +208,8 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Engine } 
                 s.notice = fetch(-2)
                 if s.pending && s.notice.len() > 0 && Engine.num(22) == 0 {
                     let last = s.turns.len() - 1
-                    s.input = s.turns[last].question.clone()
+                    let failed = s.turns[last].question.clone()
+                    s.input = failed.strip_prefix("📷 ") ?? failed.clone()
                     let _ = s.turns.pop() ?? return
                 }
                 s.pending = false
@@ -206,7 +223,10 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Engine } 
                 s.input = s.prefix.clone()
                 s.prefix = ""
             }
-            if s.input.trim().len() == 0 { return }
+            if s.input.trim().len() == 0 {
+                if !s.attached { return }
+                s.input = "Describe this image."
+            }
             s.follow = true
             s.pending = true
             s.history = true
@@ -217,7 +237,9 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Engine } 
             s.prompt_us = 0
             s.thinking_us = 0
             Engine.action(7,s.mode,s.input)
-            s.turns.push(Turn { question: s.input.clone() })
+            let question = if s.attached { "📷 ${s.input}" } else { s.input.clone() }
+            s.attached = false
+            s.turns.push(Turn { question: move question })
             s.input = ""
             cmds.after(std.time.millis(30), Msg.Tick)
         }
@@ -254,6 +276,25 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Engine } 
             s.history = true
             s.notice = ""
             refresh(mut s)
+        }
+    }
+}
+
+fn chat_action(mut v: ui.View<Msg>, key: str, label: str, symbol: str, light: bool, move msg: Msg) {
+    let fg = ink(if light { 0x55505A } else { 0xC2BFCA })
+    v.stack(key,ui.Box { w: .Fixed(32.0), h: .Fixed(32.0) }) { mut v =>
+        let style = v.style(ui.Style {
+            font: ui.Font.sized(0.0,0u8)
+            hover_bg: .Some(ink(if light { 0xE4E1EA } else { 0x302D38 }))
+            pressed_bg: .Some(ink(if light { 0xD7D3DF } else { 0x45404F }))
+            radius: 8.0
+            pad: ui.Insets.zero()
+            focus_for: v.scope_id().child("action")
+        })
+        v.button_box("action",label,.Fill,.Fill,style,move msg)
+        v.col("overlay",ui.Box { h: .Fill }.with_pad_all(6.0)) { mut v =>
+            v.decorative()
+            v.system_symbol("icon",symbol,20.0,15.0,ui.FACE_MEDIUM,ui.IconTint.Color { color: fg })
         }
     }
 }
@@ -412,11 +453,13 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                                 }
                                 v.row("by",ui.Box { h: .Fixed(34.0), justify: .SpaceBetween, align: .Center }) { mut v =>
                                     v.text("author","✦  Ember",accent)
-                                    if !active {
-                                        v.button_styled("edit","Edit",button,Msg.Revise { id: i, retry: false })
-                                        if s.loaded > 0 { v.button_styled("retry","Regenerate",button,Msg.Revise { id: i, retry: true }) }
+                                    v.row("actions",ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                        if !active && !s.turns[i].question.starts_with("📷 ") {
+                                            chat_action(mut v,"edit","Edit message","pencil",s.light,Msg.Revise { id: i, retry: false })
+                                            if s.loaded > 0 { chat_action(mut v,"retry","Regenerate reply","arrow.clockwise",s.light,Msg.Revise { id: i, retry: true }) }
+                                        }
+                                        if s.turns[i].answer.len() > 0 { chat_action(mut v,"copy","Copy reply","doc.on.doc",s.light,Msg.Copy(i)) }
                                     }
-                                    if s.turns[i].answer.len() > 0 { v.button_styled("copy","Copy",button,Msg.Copy(i)) }
                                 }
                                 if s.turns[i].answer.len() > 0 { rich(mut v,s.turns[i].answer,body,muted,accent,card,button) }
                                 else { v.text("wait",if s.pending { "Generating…" } else { "No output" },muted) }
@@ -433,11 +476,17 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                     v.button_styled("instant","Instant",if s.mode == 0 { primary } else { button },Msg.Mode(0))
                     v.button_styled("balanced","Balanced",if s.mode == 1 { primary } else { button },Msg.Mode(1))
                     v.button_styled("deep","Deep",if s.mode == 2 { primary } else { button },Msg.Mode(2))
-                    v.text("auto","KV cache · Auto",muted)
+                    if s.attached { v.text("attached","Image attached",green) }
+                    else if s.image_positions > 0 { v.text("vision","Image · ${s.image_positions} positions",green) }
+                    else { v.text("auto","KV cache · Auto",muted) }
                 }
             }
             if s.prefix.len() > 0 { v.text_box("lines",s.prefix,.Fill,.Hug,body) }
             v.row("composer",ui.Box { style: card, align: .Center, gap: 8.0 }.with_pad_all(10.0)) { mut v =>
+                if s.muse && !active {
+                    if s.attached { chat_action(mut v,"remove_image","Remove image","xmark.circle",s.light,Msg.Attach) }
+                    else { chat_action(mut v,"attach","Attach image","photo",s.light,Msg.Attach) }
+                }
                 v.field("input","Message Ember",s.input,ui.FieldSpec { style: field, h: .Fixed(40.0), font: .Some(ui.Font.sized(16.0,0)) }) { move value => Msg.Edit(move value) }
                 if s.pending { v.button_box("stop","Stop",.Fixed(84.0),.Fixed(36.0),primary,Msg.Stop) }
                 else if s.loaded > 0 && !s.loading { v.button_box("send","Send  ↑",.Fixed(84.0),.Fixed(36.0),primary,Msg.Send) }
