@@ -4,14 +4,15 @@
 <h1 align="center">Ember</h1>
 <p align="center">Chat with local GGUF models on Apple Silicon. Your conversations stay on your Mac.</p>
 <p align="center">
-  <a href="https://github.com/Harshit28j/Ember/releases"><strong>Download the beta</strong></a> ·
+  <a href="https://github.com/Harshit28j/Ember/releases"><strong>Download beta 1 · Text chat</strong></a> ·
+  <a href="#images-with-muse">Image chat</a> ·
   <a href="docs/compatibility.csv">Model tests</a> ·
   <a href="ember/README.md">Build and test</a>
 </p>
 
-![Ember running Qwen2.5 locally](docs/ember.png)
+![Muse-Glimmer 30B describing Ember’s GitHub page on a Mac, with three local models in the sidebar and image input counts below the chat](docs/ember-vision.png)
 
-Ember keeps the KV cache between turns so warm follow-ups process only the new message and its chat markers. The performance panel shows how many tokens were reused and how many were processed.
+*Muse-Glimmer reading a screenshot of Ember’s own README. [Build from source](ember/README.md) to try image chat. Beta 1 supports text chat only.*
 
 Built in [Blood](https://github.com/anomalyco/blood) with an Objective-C++ bridge to [llama.cpp](https://github.com/ggml-org/llama.cpp).
 
@@ -36,7 +37,7 @@ Tests checked generation, token counts and chat restoration on the listed files.
 
 Ember supports a subset of decoder-only text GGUFs with recognized templates. Custom templates may format incorrectly. No MLX, safetensors, adapter-only files, embedding models, image generation or general vision support. Muse offers Instant, Balanced and Deep routing without an injected system prompt. Qwen2 uses its own sampling preset. Other recognized models use greedy decoding.
 
-## Images with Muse (local build)
+## Images with Muse
 
 Place the [AtomicChat F16 projector](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF/blob/main/mmproj-Muse-Glimmer-1.5-30B-Uncensored-F16.gguf) beside the original Muse-Glimmer-1.5-30B-Uncensored-IQ3_S.gguf. Load the main file. Use the photo button, drop an image file, or paste a screenshot with ⌘V. Attach one picture per message. Sending a picture alone asks “Describe this image.”
 
@@ -50,6 +51,14 @@ To run the two-picture regression test from the repository root after building, 
 - Return sends. Shift+Return adds a line to the draft. Escape stops generation. Command-N starts a chat, Command-O opens models, Command-F opens history.
 - Click the theme name to cycle through Dark, Light and System. Info offers optional 15-minute idle unload and a fixed-prompt benchmark in a new chat.
 - Basic formatting covers headings, bullets, quotes and fenced code with line coloring and copying. Full Markdown and language-aware syntax parsing are not implemented.
+
+## Follow-ups and the KV cache
+
+![A local Qwen2.5 conversation with cache reuse and new input tokens in the Performance panel](docs/ember.png)
+
+Look for **Warm** in the Performance panel. **Cached tokens** shows how much of the conversation Ember reused. **New input tokens** counts what the model processed for this turn, including chat markers.
+
+After sending an image, try a follow-up without attaching it again. In a local test with Muse-Glimmer, Muse answered “Red” when asked about the color and “Circle” when asked about the shape. That follow-up reused all 386 prior positions and processed 17 new tokens.
 
 ## Cache and privacy
 
